@@ -3,26 +3,533 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Bubble Trouble</title>
-    <script type="importmap">
-    {
-      "imports": {
-        "react-dom/client": "https://aistudiocdn.com/react-dom@^19.2.0/client",
-        "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
-        "lucide-react": "https://aistudiocdn.com/lucide-react@^0.555.0",
-        "react/": "https://aistudiocdn.com/react@^19.2.0/",
-        "react": "https://aistudiocdn.com/react@^19.2.0"
-      }
-    }
-    </script>
+    <title>Bubble Trouble - Mouse Control</title>
+    
+    <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM (UMD for standalone) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel Standalone (Compiles JSX in browser) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
     <style>
         @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;800&display=swap');
-        body { font-family: 'JetBrains Mono', monospace; background: #000; overflow: hidden; }
+        body { font-family: 'JetBrains Mono', monospace; background: #000; overflow: hidden; user-select: none; }
+        canvas { touch-action: none; cursor: crosshair; }
     </style>
 </head>
 <body>
     <div id="root"></div>
-    <script type="module" src="/index.tsx"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- Icons (Inlined for standalone portability) ---
+        const Icon = ({ d, className, fill = "none", ...props }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill={fill} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+                <path d={d} />
+            </svg>
+        );
+
+        const Icons = {
+            Play: (props) => <Icon d="M5 3l14 9-14 9V3z" {...props} />,
+            RotateCcw: (props) => <Icon d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 12" {...props} />,
+            Trophy: (props) => <Icon d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" {...props}><path d="M6 2h12a2 2 0 0 1 2 2v3a2 2 0 0 1 2 2H20" /><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" /><path d="M4 22h16" /><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" /><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" /><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" /></Icon>,
+            Heart: (props) => <Icon d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" {...props} />,
+            Skull: (props) => <Icon d="m12.5 17-.5-1-.5 1h1z" {...props}><path d="M15 22a1 1 0 0 0 1-1v-1a2 2 0 0 0 1.56-3.25 8 8 0 1 0-11.12 0A2 2 0 0 0 8 20v1a1 1 0 0 0 1 1z" /><circle cx="15" cy="12" r="1" /><circle cx="9" cy="12" r="1" /></Icon>,
+            Share2: (props) => <Icon d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" {...props}><polyline points="16 6 12 2 8 6" /><line x1="12" x2="12" y1="2" y2="15" /></Icon>,
+            Mouse: (props) => <Icon d="M12 2a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5 5 5 0 0 1-5-5V7a5 5 0 0 1 5-5z" {...props}><path d="M12 6v4" /></Icon>,
+            MousePointer: (props) => <Icon d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" {...props}><path d="M13 13l6 6" /></Icon>
+        };
+
+        // --- Game Constants ---
+        const CANVAS_WIDTH = 800;
+        const CANVAS_HEIGHT = 600;
+        const PLAYER_WIDTH = 40;
+        const PLAYER_HEIGHT = 40;
+        const PLAYER_SPEED = 6;
+        const HARPOON_SPEED = 16;
+        const GRAVITY = 0.22;
+
+        const BUBBLE_CONFIG = {
+            3: { r: 45, bounce: -10, color: "#ef4444", points: 10, split: 2 },
+            2: { r: 30, bounce: -9, color: "#22c55e", points: 20, split: 1 },
+            1: { r: 18, bounce: -8, color: "#3b82f6", points: 50, split: 0 },
+            0: { r: 10, bounce: -7, color: "#facc15", points: 100, split: -1 },
+        };
+
+        const App = () => {
+            const canvasRef = useRef(null);
+            
+            const [uiState, setUiState] = useState({
+                score: 0,
+                lives: 3,
+                level: 1,
+                status: "MENU"
+            });
+
+            const game = useRef({
+                score: 0,
+                lives: 3,
+                level: 1,
+                status: "MENU",
+                player: { x: CANVAS_WIDTH / 2, y: CANVAS_HEIGHT - PLAYER_HEIGHT },
+                harpoons: [],
+                bubbles: [],
+                input: { x: CANVAS_WIDTH / 2, shootRequest: false },
+                isInvulnerable: false,
+                invulnerableTimer: 0,
+                frameCount: 0,
+                bubbleIdCounter: 0
+            });
+
+            const loopRef = useRef(0);
+
+            const spawnBubble = (x, y, level, vx, vy = 0) => {
+                game.current.bubbles.push({
+                    x, y, level, vx, vy,
+                    id: game.current.bubbleIdCounter++
+                });
+            };
+
+            const loadLevel = (lvl) => {
+                const g = game.current;
+                g.harpoons = [];
+                g.player.x = CANVAS_WIDTH / 2 - PLAYER_WIDTH / 2;
+                g.bubbles = [];
+                g.isInvulnerable = true;
+                g.invulnerableTimer = 60;
+
+                if (lvl === 1) {
+                    spawnBubble(200, 200, 2, 2);
+                } else if (lvl === 2) {
+                    spawnBubble(100, 200, 3, 2);
+                } else if (lvl === 3) {
+                    spawnBubble(100, 200, 2, 2);
+                    spawnBubble(700, 200, 2, -2);
+                } else if (lvl === 4) {
+                    spawnBubble(400, 100, 3, 3);
+                    spawnBubble(400, 100, 3, -3);
+                } else {
+                    const count = Math.min(lvl, 5);
+                    for (let i = 0; i < count; i++) {
+                        const size = Math.random() > 0.6 ? 3 : 2;
+                        const dir = Math.random() > 0.5 ? 2 : -2;
+                        spawnBubble(100 + Math.random() * 600, 100 + Math.random() * 100, size, dir);
+                    }
+                }
+            };
+
+            const update = () => {
+                const g = game.current;
+                const ctx = canvasRef.current?.getContext("2d");
+                if (!ctx || g.status !== "PLAYING") return;
+
+                g.frameCount++;
+
+                // Player Movement (Mouse)
+                // Smoothly interpolate towards mouse X or just set it directly? Direct is snappier.
+                let targetX = g.input.x - PLAYER_WIDTH / 2;
+                // Clamp to screen
+                targetX = Math.max(0, Math.min(CANVAS_WIDTH - PLAYER_WIDTH, targetX));
+                g.player.x = targetX;
+
+                // Shooting (Mouse Click)
+                if (g.input.shootRequest && g.harpoons.length === 0) {
+                    g.harpoons.push({
+                        x: g.player.x + PLAYER_WIDTH / 2,
+                        y: CANVAS_HEIGHT,
+                        height: 0,
+                        active: true
+                    });
+                    g.input.shootRequest = false; // Reset trigger
+                }
+
+                // Harpoon Physics
+                for (let i = g.harpoons.length - 1; i >= 0; i--) {
+                    const h = g.harpoons[i];
+                    h.y -= HARPOON_SPEED;
+                    h.height += HARPOON_SPEED;
+                    if (h.y <= 0) g.harpoons.splice(i, 1);
+                }
+
+                // Bubble Physics
+                for (const b of g.bubbles) {
+                    b.x += b.vx;
+                    b.y += b.vy;
+                    b.vy += GRAVITY;
+
+                    const r = BUBBLE_CONFIG[b.level].r;
+
+                    if (b.x - r < 0) {
+                        b.x = r;
+                        b.vx = Math.abs(b.vx);
+                    } else if (b.x + r > CANVAS_WIDTH) {
+                        b.x = CANVAS_WIDTH - r;
+                        b.vx = -Math.abs(b.vx);
+                    }
+
+                    if (b.y + r > CANVAS_HEIGHT) {
+                        b.y = CANVAS_HEIGHT - r;
+                        b.vy = BUBBLE_CONFIG[b.level].bounce; 
+                    }
+                }
+
+                // Collisions
+                let hitOccurred = false;
+                for (let hIdx = g.harpoons.length - 1; hIdx >= 0; hIdx--) {
+                    const h = g.harpoons[hIdx];
+                    let bubbleHitIndex = -1;
+
+                    for (let bIdx = 0; bIdx < g.bubbles.length; bIdx++) {
+                        const b = g.bubbles[bIdx];
+                        const r = BUBBLE_CONFIG[b.level].r;
+                        // Simple check if harpoon line intersects bubble circle
+                        if (Math.abs(b.x - h.x) < r) {
+                            if (b.y + r > h.y) {
+                                bubbleHitIndex = bIdx;
+                                break; 
+                            }
+                        }
+                    }
+
+                    if (bubbleHitIndex !== -1) {
+                        const b = g.bubbles[bubbleHitIndex];
+                        const config = BUBBLE_CONFIG[b.level];
+                        
+                        g.bubbles.splice(bubbleHitIndex, 1);
+                        g.harpoons.splice(hIdx, 1);
+                        g.score += config.points;
+                        hitOccurred = true;
+
+                        if (config.split >= 0) {
+                            spawnBubble(b.x, b.y - 10, config.split, -2, -5);
+                            spawnBubble(b.x, b.y - 10, config.split, 2, -5);
+                        }
+                    }
+                }
+
+                // Player Hit
+                if (!g.isInvulnerable) {
+                    for (const b of g.bubbles) {
+                        const r = BUBBLE_CONFIG[b.level].r;
+                        const hitBoxPadding = 5;
+                        const closestX = Math.max(g.player.x + hitBoxPadding, Math.min(b.x, g.player.x + PLAYER_WIDTH - hitBoxPadding));
+                        const closestY = Math.max(g.player.y + hitBoxPadding, Math.min(b.y, g.player.y + PLAYER_HEIGHT));
+                        const dx = b.x - closestX;
+                        const dy = b.y - closestY;
+                        
+                        if ((dx * dx + dy * dy) < (r * r)) {
+                            handlePlayerHit();
+                            break;
+                        }
+                    }
+                } else {
+                    g.invulnerableTimer--;
+                    if (g.invulnerableTimer <= 0) g.isInvulnerable = false;
+                }
+
+                if (g.bubbles.length === 0 && g.status === "PLAYING") {
+                    g.status = "VICTORY";
+                    syncUi();
+                }
+
+                if (hitOccurred) syncUi();
+
+                draw(ctx);
+                loopRef.current = requestAnimationFrame(update);
+            };
+
+            const handlePlayerHit = () => {
+                const g = game.current;
+                if (g.lives > 1) {
+                    g.lives--;
+                    g.isInvulnerable = true;
+                    g.invulnerableTimer = 180;
+                    g.player.x = CANVAS_WIDTH / 2 - PLAYER_WIDTH / 2;
+                    g.harpoons = [];
+                    syncUi();
+                } else {
+                    g.lives = 0;
+                    g.status = "GAME_OVER";
+                    syncUi();
+                }
+            };
+
+            const draw = (ctx) => {
+                const g = game.current;
+
+                // BG
+                ctx.fillStyle = "#111827";
+                ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+                ctx.strokeStyle = "#1f2937";
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                for(let i = 0; i <= CANVAS_WIDTH; i += 40) { ctx.moveTo(i, 0); ctx.lineTo(i, CANVAS_HEIGHT); }
+                for(let i = 0; i <= CANVAS_HEIGHT; i += 40) { ctx.moveTo(0, i); ctx.lineTo(CANVAS_WIDTH, i); }
+                ctx.stroke();
+
+                // Floor
+                ctx.fillStyle = "#374151";
+                ctx.fillRect(0, CANVAS_HEIGHT - 5, CANVAS_WIDTH, 5);
+
+                // Harpoons
+                ctx.strokeStyle = "#ef4444";
+                ctx.lineWidth = 3;
+                ctx.lineCap = "round";
+                for (const h of g.harpoons) {
+                    ctx.beginPath();
+                    ctx.moveTo(h.x, CANVAS_HEIGHT);
+                    const waveFreq = 0.15;
+                    const waveAmp = 3;
+                    for(let y = CANVAS_HEIGHT; y > h.y; y-=5) {
+                        const xOffset = Math.sin(y * waveFreq + g.frameCount * 0.8) * waveAmp;
+                        ctx.lineTo(h.x + xOffset, y);
+                    }
+                    ctx.stroke();
+                    ctx.fillStyle = "#fff";
+                    ctx.beginPath();
+                    ctx.moveTo(h.x - 5, h.y + 10);
+                    ctx.lineTo(h.x, h.y);
+                    ctx.lineTo(h.x + 5, h.y + 10);
+                    ctx.fill();
+                }
+
+                // Bubbles
+                for (const b of g.bubbles) {
+                    const config = BUBBLE_CONFIG[b.level];
+                    const r = config.r;
+
+                    ctx.beginPath();
+                    ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+                    ctx.fillStyle = config.color;
+                    ctx.shadowColor = config.color;
+                    ctx.shadowBlur = 15;
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                    
+                    ctx.beginPath();
+                    ctx.ellipse(b.x - r * 0.3, b.y - r * 0.3, r * 0.2, r * 0.1, Math.PI / 4, 0, Math.PI * 2);
+                    ctx.fillStyle = "rgba(255,255,255,0.5)";
+                    ctx.fill();
+
+                    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+
+                // Player
+                if (!g.isInvulnerable || Math.floor(g.frameCount / 4) % 2 === 0) {
+                    const px = g.player.x;
+                    const py = g.player.y;
+                    ctx.fillStyle = "#fbbf24";
+                    ctx.fillRect(px, py + 10, PLAYER_WIDTH, PLAYER_HEIGHT - 10);
+                    ctx.fillStyle = "#f59e0b";
+                    ctx.beginPath();
+                    ctx.arc(px + PLAYER_WIDTH/2, py + 10, 15, 0, Math.PI, true);
+                    ctx.fill();
+                    ctx.fillStyle = "#111827";
+                    ctx.fillRect(px + 8, py + 6, 24, 6);
+                    ctx.fillStyle = "#3b82f6";
+                    ctx.fillRect(px + 10, py + 7, 4, 2);
+                    ctx.fillStyle = "#9ca3af";
+                    ctx.fillRect(px + PLAYER_WIDTH/2 - 2, py - 6, 4, 16);
+                }
+            };
+
+            const syncUi = () => {
+                setUiState({
+                    score: game.current.score,
+                    lives: game.current.lives,
+                    level: game.current.level,
+                    status: game.current.status
+                });
+            };
+
+            useEffect(() => {
+                const handleMouseMove = (e) => {
+                    const canvas = canvasRef.current;
+                    if (!canvas) return;
+                    
+                    const rect = canvas.getBoundingClientRect();
+                    // Calculate mouse X relative to canvas scaling
+                    const scaleX = canvas.width / rect.width;
+                    const x = (e.clientX - rect.left) * scaleX;
+                    
+                    game.current.input.x = x;
+                };
+
+                const handleMouseDown = (e) => {
+                    // Left click or touch
+                    game.current.input.shootRequest = true;
+                };
+
+                // Attach to window so we don't lose focus easily
+                window.addEventListener("pointermove", handleMouseMove);
+                window.addEventListener("pointerdown", handleMouseDown);
+
+                return () => {
+                    window.removeEventListener("pointermove", handleMouseMove);
+                    window.removeEventListener("pointerdown", handleMouseDown);
+                    cancelAnimationFrame(loopRef.current);
+                };
+            }, []);
+
+            useEffect(() => {
+                if (uiState.status === "PLAYING") {
+                    loopRef.current = requestAnimationFrame(update);
+                }
+                return () => cancelAnimationFrame(loopRef.current);
+            }, [uiState.status]);
+
+            const startGame = () => {
+                const g = game.current;
+                g.score = 0;
+                g.lives = 3;
+                g.level = 1;
+                g.status = "PLAYING";
+                loadLevel(1);
+                syncUi();
+            };
+
+            const nextLevel = () => {
+                const g = game.current;
+                g.level++;
+                g.status = "PLAYING";
+                loadLevel(g.level);
+                syncUi();
+            };
+
+            const shareScore = async () => {
+                const text = `I just scored ${uiState.score} points on Level ${uiState.level} in Bubble Trouble! 🎈💥`;
+                try {
+                    if (navigator.share) {
+                        await navigator.share({ title: 'Bubble Trouble', text: text });
+                    } else {
+                        await navigator.clipboard.writeText(text);
+                        alert("Score copied!");
+                    }
+                } catch (err) { console.log(err); }
+            };
+
+            return (
+                <div className="min-h-screen bg-gray-950 flex flex-col items-center justify-center p-4">
+                    <div className="w-[800px] flex justify-between items-end mb-4 text-white">
+                        <div>
+                            <h1 className="text-4xl font-black italic tracking-tighter bg-gradient-to-r from-red-500 via-yellow-500 to-blue-500 bg-clip-text text-transparent filter drop-shadow-lg">
+                                BUBBLE TROUBLE
+                            </h1>
+                        </div>
+                        <div className="flex items-center gap-8 bg-gray-900 px-6 py-3 rounded-xl border border-gray-800 shadow-xl">
+                            <div className="flex flex-col items-end">
+                                <span className="text-[10px] text-gray-400 uppercase tracking-widest font-bold">Score</span>
+                                <span className="text-2xl font-mono text-yellow-400 leading-none">{uiState.score.toString().padStart(6, '0')}</span>
+                            </div>
+                            <div className="flex flex-col items-end">
+                                <span className="text-[10px] text-gray-400 uppercase tracking-widest font-bold">Level</span>
+                                <span className="text-2xl font-mono text-blue-400 leading-none">{uiState.level}</span>
+                            </div>
+                            <div className="flex flex-col items-end">
+                                <span className="text-[10px] text-gray-400 uppercase tracking-widest font-bold">Lives</span>
+                                <div className="flex gap-1 mt-1">
+                                    {[...Array(3)].map((_, i) => (
+                                        <Icons.Heart 
+                                            key={i} 
+                                            className={`w-5 h-5 ${i < uiState.lives ? "text-red-500 fill-red-500" : "text-gray-800"}`} 
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="relative group shadow-2xl shadow-blue-900/20 rounded-xl overflow-hidden border-4 border-gray-800 bg-black cursor-none">
+                        <canvas ref={canvasRef} width={CANVAS_WIDTH} height={CANVAS_HEIGHT} className="block w-full h-full" />
+                        
+                        <div className="absolute inset-0 pointer-events-none bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-[0.03] mix-blend-overlay"></div>
+                        <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-white/5 to-black/40"></div>
+                        <div className="absolute inset-0 pointer-events-none shadow-[inset_0_0_100px_rgba(0,0,0,0.9)]"></div>
+
+                        {uiState.status === "MENU" && (
+                            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center text-center cursor-default">
+                                <div className="animate-bounce mb-8 relative">
+                                <div className="absolute inset-0 bg-red-500 blur-2xl opacity-20 rounded-full"></div>
+                                <div className="w-24 h-24 rounded-full bg-gradient-to-br from-red-400 to-red-600 shadow-inner flex items-center justify-center border-4 border-red-300">
+                                        <div className="w-8 h-8 bg-white/30 rounded-full absolute top-4 left-4"></div>
+                                </div>
+                                </div>
+                                <h2 className="text-5xl font-black text-white mb-2 tracking-tighter">BUBBLE TROUBLE</h2>
+                                <p className="text-gray-400 mb-8 max-w-md font-medium">Use Mouse to Move • Click to Shoot</p>
+                                <button 
+                                    onClick={startGame}
+                                    className="flex items-center gap-3 px-10 py-4 bg-gradient-to-r from-yellow-400 to-yellow-500 hover:from-yellow-300 hover:to-yellow-400 text-black font-black rounded-full transition-all transform hover:scale-110 hover:rotate-1 shadow-[0_0_30px_rgba(234,179,8,0.4)]"
+                                >
+                                    <Icons.Play size={24} fill="black" /> PLAY NOW
+                                </button>
+                            </div>
+                        )}
+
+                        {uiState.status === "GAME_OVER" && (
+                            <div className="absolute inset-0 bg-red-950/90 backdrop-blur-md flex flex-col items-center justify-center text-center z-20 cursor-default">
+                                <Icons.Skull size={80} className="text-red-500 mb-4 animate-pulse" />
+                                <h2 className="text-7xl font-black text-white mb-2 tracking-tighter drop-shadow-[0_5px_5px_rgba(0,0,0,0.5)]">GAME OVER</h2>
+                                <div className="bg-black/40 px-8 py-4 rounded-xl mb-8 border border-white/10">
+                                    <p className="text-gray-400 text-sm uppercase tracking-widest mb-1">Final Score</p>
+                                    <p className="text-4xl font-mono text-white">{uiState.score}</p>
+                                </div>
+                                <div className="flex gap-4">
+                                    <button 
+                                        onClick={startGame}
+                                        className="flex items-center gap-2 px-8 py-4 bg-white hover:bg-gray-200 text-red-900 font-bold rounded-full transition-all transform hover:scale-105 shadow-xl"
+                                    >
+                                        <Icons.RotateCcw size={24} /> TRY AGAIN
+                                    </button>
+                                    <button 
+                                        onClick={shareScore}
+                                        className="flex items-center gap-2 px-6 py-4 bg-black/30 hover:bg-black/50 border border-white/20 text-white font-bold rounded-full transition-all transform hover:scale-105 shadow-xl"
+                                    >
+                                        <Icons.Share2 size={24} />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {uiState.status === "VICTORY" && (
+                            <div className="absolute inset-0 bg-green-900/90 backdrop-blur-md flex flex-col items-center justify-center text-center z-20 cursor-default">
+                                <Icons.Trophy size={80} className="text-yellow-400 mb-6 drop-shadow-xl animate-bounce" />
+                                <h2 className="text-6xl font-black text-white mb-2 tracking-tighter">STAGE CLEARED!</h2>
+                                <p className="text-green-200 mb-8 text-lg">Get ready for the next challenge</p>
+                                <div className="flex gap-4">
+                                    <button 
+                                        onClick={nextLevel}
+                                        className="flex items-center gap-2 px-10 py-4 bg-green-500 hover:bg-green-400 text-white font-bold rounded-full transition-all transform hover:scale-105 shadow-[0_0_30px_rgba(34,197,94,0.4)]"
+                                    >
+                                        <Icons.Play size={24} fill="white" /> NEXT LEVEL
+                                    </button>
+                                    <button 
+                                        onClick={shareScore}
+                                        className="flex items-center gap-2 px-6 py-4 bg-black/30 hover:bg-black/50 border border-white/20 text-white font-bold rounded-full transition-all transform hover:scale-105 shadow-xl"
+                                    >
+                                        <Icons.Share2 size={24} />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="mt-6 flex gap-8 text-gray-600 text-xs font-medium uppercase tracking-widest">
+                        <span className="flex items-center gap-2"><Icons.Mouse size={16} /> Mouse Move</span>
+                        <span className="flex items-center gap-2"><Icons.MousePointer size={16} /> Click to Shoot</span>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById("root"));
+        root.render(<App />);
+    </script>
 </body>
 </html>
